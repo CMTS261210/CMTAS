@@ -147,6 +147,14 @@ def main():
         if not ID.fullmatch(device_id) or not REPO.fullmatch(repo) or not repo.endswith(f"/cmtas-device-{device_id}"):
             raise ValueError("Device ID and repository name must match")
     requested = os.environ.get("CMTAS_DEVICE_ID", "").strip()
+    if devices and not os.environ.get("GH_TOKEN"):
+        if requested:
+            raise RuntimeError("Configure the CMTAS_DEVICE_REPOS_TOKEN Actions secret")
+        Path("dashboard.md").write_text(
+            "# CMTAS devices\n\nWaiting for the device repository credential.\n",
+            encoding="utf-8",
+        )
+        return
     if requested:
         if requested not in devices or not registration_for(devices[requested], requested):
             raise ValueError("Select a registered device from the dashboard")

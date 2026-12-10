@@ -26,10 +26,11 @@ use your browser to save the file to your computer.
    | `token` | Device token, mode 0600 |
    | `enabled` | Empty opt-in marker, create last |
 
-   The agent starts at boot. It uses DHCPv6/RA on `wanbridge` by default.
-   For a site with an approved public IPv4 WAN lease, set `address-family`
-   to `4` before boot. On an IPv6-only site, the WAN DNS and route must
-   provide DNS64/NAT64 to both `api.github.com` and `uploads.github.com`.
+   The agent starts at boot. It tries DHCPv6/RA on `wanbridge` first and
+   tries DHCPv4 on the same bridge if registration cannot reach GitHub.
+   Set `address-family` to `6` or `4` to use only that family. On an
+   IPv6-only site, the WAN DNS and route must provide DNS64/NAT64 to
+   both `api.github.com` and `uploads.github.com`.
 4. End the debug session by disabling the device config, rolling back the debug
    image as appropriate, and revoking the device token. Remove debug files from
    GitHub according to the applicable log retention requirements.
