@@ -1,52 +1,41 @@
 <!-- foxconn+ jason 2026/12/10 -->
 # CMTAS
 
-Open [CMTAS](https://cmts261210.github.io/CMTAS/) to see registered modems and
-download published CM console logs without signing into GitHub.
+Open the [public CMTAS site](https://cmts261210.github.io/CMTAS/) to see registered
+modems. Click **Download log** to save the file directly from the modem to your
+computer. The site only lists devices and their download addresses.
 
-## Set up a debug session
+## Configure device registration
 
-1. Sign in as `CMTS261210` and create the private repository
-   `CMTS261210/cmtas-debug-inbox`. Initialize it with a README.
-2. As `CMTS261210`, create two short-lived fine-grained GitHub tokens. Select
-   `CMTS261210` as the resource owner and limit both tokens to the private
-   inbox with **Contents: Read and write**. Store one as the CMTAS Actions secret
-   `CMTAS_INBOX_TOKEN`. Use the other as the common registration credential
-   for the modems in this debug session. Keep device credentials off the public
-   CMTAS repository.
-3. On each modem, provision the following newline-terminated files in the
-   root-owned, mode-0700 `/nvram/cmtas` directory. The same repository and
-   token can be used on all of the modems. Create the empty `enabled` marker
-   last. The agent generates and persists `device-id` itself.
+1. Sign in as `CMTS261210` and create the private registry
+   `CMTS261210/cmtas-debug-inbox`. Initialize it with a README. The registry
+   receives device metadata only.
+2. Create two short-lived fine-grained GitHub tokens scoped to that repository.
+   Select `CMTS261210` as the resource owner. Give the website token
+   **Contents: Read-only** and save it as the `CMTAS_INBOX_TOKEN` secret in the
+   public CMTAS repository. Give the modem token **Contents: Read and write**.
+3. On a debug modem, use the following files under the root-owned, mode-0700
+   `/nvram/cmtas` directory. Create the empty `enabled` marker last. The agent
+   generates and saves a device ID automatically.
 
    | File | Contents |
    |---|---|
    | `repository` | `CMTS261210/cmtas-debug-inbox` |
    | `firmware` | Firmware version to display |
-   | `token` | The shared debug credential, mode 0600 |
+   | `token` | Short-lived modem token, mode 0600 |
+   | `download-host` | Lowercase public DNS name pointing to the modem's `wanbridge` address |
+   | `download-cert.pem` | Browser-trusted TLS certificate and chain for that DNS name |
+   | `download-key.pem` | Matching private key, mode 0600 |
    | `enabled` | Empty opt-in marker |
 
-   After boot and CM operational, the agent tries IPv6 on `wanbridge`, then
-   IPv4 on the same bridge if it cannot register. Set `address-family` to
-   `6` or `4` to use only that family. An IPv6-only network needs DNS64/NAT64
-   connectivity to both `api.github.com` and `uploads.github.com`.
+The modem starts its HTTPS listener after CM operational and a usable WAN
+lease. Visitors' browsers must be able to reach that address on TCP 8443.
+Keep DNS current if the WAN address changes. If the WAN is IPv6-only,
+registration with GitHub can require DNS64/NAT64. Only enable direct download on
+debug devices whose CM console log is intended for anonymous access.
 
-## Collect and publish a log
-
-1. Copy the modem's device ID from the public website. In **Actions → CMTAS →
-   Run workflow**, enter that ID in `device_id` to request a log. A modem with
-   an outstanding request will pick it up when it reconnects.
-2. In the private inbox, open the draft Release with the request ID printed by
-   the workflow. Review the uploaded log. To make that exact log downloadable,
-   run CMTAS with `publish_device` and `publish_request`. To remove the link
-   and file from the next site deployment, use `withdraw_device`.
-3. Visit the public website and click **Download log**. The site discovers new
-   devices on its scheduled run. A workflow run without inputs refreshes it
-   manually.
-
-The public site uses only the generated device ID, model, firmware and approved
-downloads. Registrations, collection requests and unreleased logs stay in
-the private inbox. GitHub Pages must use **GitHub Actions** as its source with
-`CMTAS_PAGES_ENABLED=true` on the public CMTAS repository. Revoke the shared
-credential and disable the agent at the end of the debug session.
+GitHub Pages must use **GitHub Actions** with `CMTAS_PAGES_ENABLED=true`.
+The scheduled workflow refreshes the directory, or run **Actions → CMTAS →
+Run workflow** to refresh it manually. When troubleshooting ends, remove the
+modem's `enabled` marker and revoke the modem token.
 <!-- foxconn- jason 2026/12/10 -->

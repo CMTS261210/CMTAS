@@ -2,27 +2,10 @@
 name: CMTAS
 on:
   workflow_dispatch:
-    inputs:
-      device_id:
-        description: "Device ID shown on the public site. Leave blank to refresh the device list."
-        type: string
-        required: false
-      publish_device:
-        description: "Device ID whose reviewed log should become publicly downloadable."
-        type: string
-        required: false
-      publish_request:
-        description: "Request ID on the reviewed release in the private inbox."
-        type: string
-        required: false
-      withdraw_device:
-        description: "Device ID whose downloadable log should be removed from the site."
-        type: string
-        required: false
   schedule:
     - cron: '3-58/5 * * * *'
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: cmtas-dashboard
 jobs:
@@ -30,30 +13,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Discover modems and optionally collect or publish a log
+      - name: Build the public device directory
         env:
           GH_TOKEN: ${{ secrets.CMTAS_INBOX_TOKEN }}
           # foxconn+ jason 2026/12/10
           CMTAS_INBOX_REPO: ${{ vars.CMTAS_INBOX_REPO }}
           # foxconn- jason 2026/12/10
-          CMTAS_DEVICE_ID: ${{ inputs.device_id }}
           CMTAS_BUILD_PAGES: ${{ vars.CMTAS_PAGES_ENABLED }}
-          CMTAS_PUBLISH_DEVICE: ${{ inputs.publish_device }}
-          CMTAS_PUBLISH_REQUEST: ${{ inputs.publish_request }}
-          CMTAS_WITHDRAW_DEVICE: ${{ inputs.withdraw_device }}
         run: python3 cmtas.py
-      - name: Save approved downloads
-        run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          if test -f public-site-state.json; then
-            git add public-site-state.json
-          fi
-          if ! git diff --cached --quiet; then
-            git commit -m 'Update CMTAS public downloads' \
-              -m 'Details: Refresh the approved log references for the public Pages site.'
-            git push origin "HEAD:$GITHUB_REF_NAME"
-          fi
 
       - name: Upload public website
         if: vars.CMTAS_PAGES_ENABLED == 'true'

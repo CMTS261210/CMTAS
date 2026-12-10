@@ -2,68 +2,28 @@
 
 # foxconn+ jason 2026/12/10
 
-from hashlib import sha256
 from html import escape
-import json
 from pathlib import Path
-from shutil import copyfile
-import subprocess
+from shutil import copyfile, rmtree
 
-from cmtas import DEVICE_ID, completed_asset, read_file, release_for
+from cmtas import DEVICE_ID, HOSTNAME
 
-STATE = Path("public-site-state.json")
 OUTPUT = Path("_site")
 
 
-def selected_log(repo, device, request_id):
-    request, _ = read_file(repo, device, "request.json")
-    if not request or request.get("device_id") != device or request.get("request_id") != request_id:
-        raise ValueError("The reviewed request is no longer the device’s current collection request")
-    asset = completed_asset(release_for(repo, device, request), device, request)
-    if not asset:
-        raise ValueError("The device has no completed log to publish")
-    return {key: asset[key] for key in ("id", "digest", "size")}
-
-
-def download_log(repo, approved, output):
-    asset_id = approved["id"]
-    if type(asset_id) is not int or asset_id <= 0 or not 0 < approved["size"] <= 5242880:
-        raise ValueError("Invalid approved asset")
-    # Payloads go directly to the artifact. Never write them to git or the action log.
-    with output.open("wb") as handle:
-        subprocess.run(
-            ["gh", "api", f"repos/{repo}/releases/assets/{asset_id}", "-H", "Accept: application/octet-stream"],
-            stdout=handle, check=True,
-        )
-    contents = output.read_bytes()
-    if len(contents) != approved["size"] or f"sha256:{sha256(contents).hexdigest()}" != approved["digest"]:
-        raise ValueError("Downloaded log does not match the approved asset")
-
-
-def build(repo, devices, *, publish="", request="", remove="", has_token=False):
-    state = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {}
-    if not has_token and state:
-        raise RuntimeError("Configure the CMTAS_INBOX_TOKEN Actions secret")
-    if publish:
-        if publish not in devices:
-            raise ValueError("Select a registered device")
-        state[publish] = selected_log(repo, publish, request)
-    if remove:
-        state.pop(remove, None)
-
-    downloads = OUTPUT / "logs"
-    downloads.mkdir(parents=True, exist_ok=True)
-    for old in downloads.glob("*.log"):
-        old.unlink()
+def build(devices):
+    # A fresh output directory excludes artifacts from older site versions.
+    if OUTPUT.exists():
+        rmtree(OUTPUT)
+    OUTPUT.mkdir()
     rows = []
     for device, registration in devices.items():
         if not DEVICE_ID.fullmatch(device):
             raise ValueError("Invalid public device ID")
-        link = '<span class="muted">No log published</span>'
-        if device in state:
-            filename = f"{device}-cmconsolenvram.log"
-            download_log(repo, state[device], downloads / filename)
-            link = f'<a href="./logs/{filename}" download>Download log</a>'
+        hostname = registration["download_host"]
+        link = '<span class="muted">Download unavailable</span>'
+        if hostname and HOSTNAME.fullmatch(hostname):
+            link = f'<a href="https://{hostname}:8443/cmconsolenvram.log">Download log</a>'
         rows.append(
             f"<tr><td><code>{device}</code></td><td>EU4251</td><td>{escape(registration['firmware'])}</td>"
             f"<td>{link}</td></tr>"
@@ -83,7 +43,7 @@ def build(repo, devices, *, publish="", request="", remove="", has_token=False):
 <body>
 <main>
   <h1>CMTAS</h1>
-  <p>Download available CM console logs.</p>
+  <p>Download CM console logs directly from registered modems.</p>
   <section aria-label="Registered devices">
     <table>
       <caption>Registered devices</caption>
@@ -96,5 +56,4 @@ def build(repo, devices, *, publish="", request="", remove="", has_token=False):
 </html>
 """, encoding="utf-8")
     copyfile("site/style.css", OUTPUT / "style.css")
-    STATE.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 # foxconn- jason 2026/12/10
