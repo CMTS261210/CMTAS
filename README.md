@@ -40,3 +40,19 @@ private Release attachments. A pending request remains available through reboot
 until the modem returns its log. GitHub Actions refreshes registration and
 collection status on the dashboard about every 15 minutes and publishes verified
 attachments for download.
+
+## Public visitor site
+
+On the CMTAS repository, an owner enables **Settings → Pages → GitHub Actions**
+and creates an Actions repository variable named `CMTAS_PAGES_ENABLED` with the
+value `true`. The account needs a GitHub plan that supports public Pages from a
+private repository. Run **Actions → CMTAS → Run workflow** without inputs to
+deploy the site. Visitors use the Pages URL and can browse and download without
+signing in.
+
+The site assigns each modem a public label. It omits WAN addresses, MACs,
+and private repository links. Review a completed log in the private dashboard
+before publication. Run CMTAS with `publish_device` and the corresponding
+`publish_request` value to place that exact log on the public website. Use
+`withdraw_device` to remove a log from subsequent site deployments. Anyone
+who can open the site can download a published log.

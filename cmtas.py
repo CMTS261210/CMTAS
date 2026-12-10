@@ -129,7 +129,7 @@ def dashboard(devices):
                         api(repo, f"releases/{release['id']}", {"draft": False, "prerelease": True}, method="PATCH")
                     status = (
                         f"[Download log](https://github.com/{repo}/releases/download/"
-                        f"{release['tag_name']}/{asset['name']})"
+                        f"{release['tag_name']}/{asset['name']}) · Request `{request['request_id']}`"
                     )
             lines.append(
                 f"| `{device_id}` | EU4251 | `{record['firmware']}` | `{record['ip']}` | "
@@ -154,12 +154,28 @@ def main():
             "# CMTAS devices\n\nWaiting for the device repository credential.\n",
             encoding="utf-8",
         )
-        return
-    if requested:
-        if requested not in devices or not registration_for(devices[requested], requested):
-            raise ValueError("Select a registered device from the dashboard")
-        request_log(devices[requested], requested)
-    dashboard(devices)
+    else:
+        if requested:
+            if requested not in devices or not registration_for(devices[requested], requested):
+                raise ValueError("Select a registered device from the dashboard")
+            request_log(devices[requested], requested)
+        dashboard(devices)
+
+    if os.environ.get("CMTAS_BUILD_PAGES") == "true":
+        # Import only here so both builders can use the same GitHub API helpers.
+        from public_site import build
+
+        build(
+            devices,
+            publish=os.environ.get("CMTAS_PUBLISH_DEVICE", "").strip(),
+            request=os.environ.get("CMTAS_PUBLISH_REQUEST", "").strip(),
+            remove=os.environ.get("CMTAS_WITHDRAW_DEVICE", "").strip(),
+            has_token=bool(os.environ.get("GH_TOKEN")),
+        )
+    elif any(os.environ.get(key) for key in (
+        "CMTAS_PUBLISH_DEVICE", "CMTAS_PUBLISH_REQUEST", "CMTAS_WITHDRAW_DEVICE"
+    )):
+        raise RuntimeError("Enable CMTAS_PAGES_ENABLED before managing public downloads")
 
 
 if __name__ == "__main__":

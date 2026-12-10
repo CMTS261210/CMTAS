@@ -6,6 +6,18 @@ on:
         description: "Device ID to collect. Leave blank to refresh the dashboard."
         type: string
         required: false
+      publish_device:
+        description: "Device ID whose reviewed log should become publicly downloadable."
+        type: string
+        required: false
+      publish_request:
+        description: "Request ID shown beside the reviewed log on the private dashboard."
+        type: string
+        required: false
+      withdraw_device:
+        description: "Device ID whose downloadable log should be removed from the site."
+        type: string
+        required: false
   schedule:
     - cron: '3,18,33,48 * * * *'
 permissions:
@@ -21,13 +33,40 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.CMTAS_DEVICE_REPOS_TOKEN }}
           CMTAS_DEVICE_ID: ${{ inputs.device_id }}
+          CMTAS_BUILD_PAGES: ${{ vars.CMTAS_PAGES_ENABLED }}
+          CMTAS_PUBLISH_DEVICE: ${{ inputs.publish_device }}
+          CMTAS_PUBLISH_REQUEST: ${{ inputs.publish_request }}
+          CMTAS_WITHDRAW_DEVICE: ${{ inputs.withdraw_device }}
         run: python3 cmtas.py
       - name: Save dashboard
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add dashboard.md
+          if test -f public-site-state.json; then
+            git add public-site-state.json
+          fi
           if ! git diff --cached --quiet; then
             git commit -m 'Update CMTAS device dashboard'
             git push origin "HEAD:$GITHUB_REF_NAME"
           fi
+
+      - name: Upload public website
+        if: vars.CMTAS_PAGES_ENABLED == 'true'
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
+        with:
+          path: _site
+  public-pages:
+    if: vars.CMTAS_PAGES_ENABLED == 'true'
+    needs: cmtas
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy public CMTAS
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e
