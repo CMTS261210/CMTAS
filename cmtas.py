@@ -1,30 +1,28 @@
 #!/usr/bin/env python3
-"""Use private per-device repositories to exchange CMTAS registrations and logs."""
+"""Refresh CMTAS from the shared private debug inbox."""
 
+# foxconn+ jason 2026/12/10
 import base64
-import ipaddress
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import uuid
 
-ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
-REPO = re.compile(r"[A-Za-z0-9_.-]+/cmtas-device-[a-z0-9-]+")
+DEVICE_ID = re.compile(r"[a-f0-9]{32}")
+INBOX = re.compile(r"[A-Za-z0-9_.-]+/cmtas-debug-inbox")
 VERSION = re.compile(r"[A-Za-z0-9_.-]{1,80}")
-REQUEST_FILE = "request.json"
 
 
-def api(repo, path, payload=None, *, method="GET", missing=False):
-    command = ["gh", "api", f"repos/{repo}/{path}", "--method", method, "-H", "Accept: application/vnd.github+json"]
+def api(repo, path="", payload=None, *, method="GET", missing=False):
+    route = f"repos/{repo}" + (f"/{path}" if path else "")
+    command = ["gh", "api", route, "--method", method, "-H", "Accept: application/vnd.github+json"]
     if payload is not None:
         command += ["--input", "-"]
     if missing:
         command += ["--include"]
     result = subprocess.run(
-        command, input=json.dumps(payload) if payload is not None else None,
-        capture_output=True, text=True,
+        command, input=json.dumps(payload) if payload is not None else None, capture_output=True, text=True,
     )
     response = result.stdout
     if missing:
@@ -33,32 +31,60 @@ def api(repo, path, payload=None, *, method="GET", missing=False):
         if status == "404":
             return None
     if result.returncode:
-        raise RuntimeError(f"{repo}/{path}: {result.stderr.strip()}")
+        # The workflow runs in the public CMTAS repo. Report no private payloads.
+        raise RuntimeError(f"GitHub inbox API call failed: {method} {path or 'repository'}")
     return json.loads(response)
 
 
-def read_file(repo, name):
-    response = api(repo, f"contents/{name}", missing=True)
+def read_file(repo, device, name):
+    response = api(repo, f"contents/devices/{device}/{name}", missing=True)
     if response is None:
         return None, None
     if response.get("encoding") != "base64" or response.get("size", 0) > 4096:
-        raise ValueError(f"Invalid device metadata in {repo}/{name}")
+        raise ValueError("Invalid device metadata")
     return json.loads(base64.b64decode(response["content"])), response["sha"]
 
 
-def release_for(repo, request):
+def registry(repo):
+    metadata = api(repo)
+    if metadata.get("private") is not True:
+        raise RuntimeError("CMTAS requires a private debug inbox")
+    root = api(repo, f"git/trees/{metadata['default_branch']}")
+    directory = next((item for item in root["tree"] if item["type"] == "tree" and item["path"] == "devices"), None)
+    if directory is None:
+        return {}
+    tree = api(repo, f"git/trees/{directory['sha']}")
+    if tree.get("truncated"):
+        raise RuntimeError("GitHub returned an incomplete CMTAS device list")
+
+    registrations = {}
+    for item in tree["tree"]:
+        device = item["path"]
+        if item["type"] != "tree" or not DEVICE_ID.fullmatch(device):
+            continue
+        try:
+            record, _ = read_file(repo, device, "registration.json")
+            if record and record.get("device_id") == device and VERSION.fullmatch(record.get("firmware", "")):
+                registrations[device] = {"firmware": record["firmware"]}
+        except (ValueError, KeyError, TypeError):
+            print(f"Skipped an invalid registration for {device}")
+    return registrations
+
+
+def release_for(repo, device, request):
+    if request.get("device_id") != device or not DEVICE_ID.fullmatch(request.get("request_id", "")):
+        raise ValueError("Request does not match the device")
     release_id = request["release_id"]
-    request_id = request["request_id"]
-    if not isinstance(release_id, int) or not re.fullmatch(r"[0-9a-f]{32}", request_id):
-        raise ValueError("Invalid request")
+    if type(release_id) is not int or release_id <= 0:
+        raise ValueError("Invalid release ID")
     release = api(repo, f"releases/{release_id}")
-    if release["tag_name"] != f"cmtas-{request_id}":
+    if release["tag_name"] != f"cmtas-{request['request_id']}":
         raise ValueError("Release does not match request")
     return release
 
 
-def completed_asset(release, device_id, request):
-    name = f"{device_id}-{request['request_id']}-cmconsolenvram.log"
+def completed_asset(release, device, request):
+    name = f"{device}-{request['request_id']}-cmconsolenvram.log"
     for asset in release.get("assets", []):
         if asset["name"] == name and asset["state"] == "uploaded":
             if 0 < asset["size"] <= 5242880 and re.fullmatch(r"sha256:[0-9a-f]{64}", asset.get("digest") or ""):
@@ -66,117 +92,59 @@ def completed_asset(release, device_id, request):
     return None
 
 
-def request_log(repo, device_id):
-    request, sha = read_file(repo, REQUEST_FILE)
-    if request and not completed_asset(release_for(repo, request), device_id, request):
-        print(f"{device_id} already has a pending request")
+def request_log(repo, device):
+    request, sha = read_file(repo, device, "request.json")
+    if request and not completed_asset(release_for(repo, device, request), device, request):
+        print(f"Request {request['request_id']} is already pending for {device}")
         return
     request_id = uuid.uuid4().hex
     release = api(repo, "releases", {
         "tag_name": f"cmtas-{request_id}",
-        "name": f"CMTAS collection for {device_id}",
+        "name": f"CMTAS collection {request_id}",
         "draft": True,
     }, method="POST")
-    request = {"device_id": device_id, "request_id": request_id, "release_id": release["id"]}
+    request = {"device_id": device, "request_id": request_id, "release_id": release["id"]}
     payload = {
-        "message": f"Request CM console log for {device_id}",
+        "message": "Request a CM console log",
         "content": base64.b64encode(json.dumps(request).encode()).decode(),
     }
     if sha:
         payload["sha"] = sha
-    api(repo, f"contents/{REQUEST_FILE}", payload, method="PUT")
-
-
-def registration_for(repo, device_id):
-    record, _ = read_file(repo, "registration.json")
-    if record is None:
-        return None
-    if record.get("device_id") != device_id or not VERSION.fullmatch(record.get("firmware", "")):
-        raise ValueError("Invalid device identity or firmware version")
-    address = ipaddress.ip_address(record["ip"])
-    if not address.is_global:
-        raise ValueError("Registration does not contain a public IP")
-    timestamp = record["registered_at"]
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", timestamp):
-        raise ValueError("Invalid registration timestamp")
-    return record
-
-
-def dashboard(devices):
-    lines = [
-        "# CMTAS devices",
-        "",
-        "To collect a new log, open **Actions → CMTAS → Run workflow** and enter the device ID.",
-        "Use the download link below to save a completed log to your computer.",
-        "The dashboard refreshes about every 15 minutes. Run the workflow without an ID to refresh it manually.",
-        "",
-        "| Device ID | Model | Firmware | Public IP | Last registration (UTC) | Latest request |",
-        "|---|---|---|---|---|---|",
-    ]
-    for device_id, repo in sorted(devices.items()):
-        try:
-            record = registration_for(repo, device_id)
-            if record is None:
-                continue
-            request, _ = read_file(repo, REQUEST_FILE)
-            status = "No request"
-            if request:
-                release = release_for(repo, request)
-                asset = completed_asset(release, device_id, request)
-                status = "Waiting for modem"
-                if asset:
-                    if release["draft"]:
-                        api(repo, f"releases/{release['id']}", {"draft": False, "prerelease": True}, method="PATCH")
-                    status = (
-                        f"[Download log](https://github.com/{repo}/releases/download/"
-                        f"{release['tag_name']}/{asset['name']}) · Request `{request['request_id']}`"
-                    )
-            lines.append(
-                f"| `{device_id}` | EU4251 | `{record['firmware']}` | `{record['ip']}` | "
-                f"{record['registered_at']} | {status} |"
-            )
-        except (ValueError, RuntimeError, KeyError, TypeError) as error:
-            lines.append(f"| `{device_id}` | EU4251 | | | | Refresh failed |")
-            print(f"Cannot refresh {device_id}: {error}")
-    Path("dashboard.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    api(repo, f"contents/devices/{device}/request.json", payload, method="PUT")
+    print(f"Created request {request_id} for {device}")
 
 
 def main():
-    devices = json.loads(Path("devices.json").read_text(encoding="utf-8"))
-    for device_id, repo in devices.items():
-        if not ID.fullmatch(device_id) or not REPO.fullmatch(repo) or not repo.endswith(f"/cmtas-device-{device_id}"):
-            raise ValueError("Device ID and repository name must match")
-    requested = os.environ.get("CMTAS_DEVICE_ID", "").strip()
-    if devices and not os.environ.get("GH_TOKEN"):
-        if requested:
-            raise RuntimeError("Configure the CMTAS_DEVICE_REPOS_TOKEN Actions secret")
-        Path("dashboard.md").write_text(
-            "# CMTAS devices\n\nWaiting for the device repository credential.\n",
-            encoding="utf-8",
-        )
-    else:
-        if requested:
-            if requested not in devices or not registration_for(devices[requested], requested):
-                raise ValueError("Select a registered device from the dashboard")
-            request_log(devices[requested], requested)
-        dashboard(devices)
+    from public_site import build
+
+    repo = os.environ.get("CMTAS_INBOX_REPO", "jjlai63-png/cmtas-debug-inbox")
+    if not INBOX.fullmatch(repo):
+        raise ValueError("Invalid CMTAS inbox repository")
+    collect = os.environ.get("CMTAS_DEVICE_ID", "").strip()
+    publish = os.environ.get("CMTAS_PUBLISH_DEVICE", "").strip()
+    request = os.environ.get("CMTAS_PUBLISH_REQUEST", "").strip()
+    withdraw = os.environ.get("CMTAS_WITHDRAW_DEVICE", "").strip()
+    for value in (collect, publish, request, withdraw):
+        if value and not DEVICE_ID.fullmatch(value):
+            raise ValueError("Use the 32-character device or request ID")
+    if sum(bool(value) for value in (collect, publish, withdraw)) > 1 or bool(publish) != bool(request):
+        raise ValueError("Select one action. Publishing requires both the device ID and request ID.")
+
+    has_token = bool(os.environ.get("GH_TOKEN"))
+    if not has_token and (collect or publish or withdraw):
+        raise RuntimeError("Configure the CMTAS_INBOX_TOKEN Actions secret")
+    devices = registry(repo) if has_token else {}
+    if collect:
+        if collect not in devices:
+            raise ValueError("Select a registered modem from the CMTAS website")
+        request_log(repo, collect)
 
     if os.environ.get("CMTAS_BUILD_PAGES") == "true":
-        # Import only here so both builders can use the same GitHub API helpers.
-        from public_site import build
-
-        build(
-            devices,
-            publish=os.environ.get("CMTAS_PUBLISH_DEVICE", "").strip(),
-            request=os.environ.get("CMTAS_PUBLISH_REQUEST", "").strip(),
-            remove=os.environ.get("CMTAS_WITHDRAW_DEVICE", "").strip(),
-            has_token=bool(os.environ.get("GH_TOKEN")),
-        )
-    elif any(os.environ.get(key) for key in (
-        "CMTAS_PUBLISH_DEVICE", "CMTAS_PUBLISH_REQUEST", "CMTAS_WITHDRAW_DEVICE"
-    )):
+        build(repo, devices, publish=publish, request=request, remove=withdraw, has_token=has_token)
+    elif publish or withdraw:
         raise RuntimeError("Enable CMTAS_PAGES_ENABLED before managing public downloads")
 
 
 if __name__ == "__main__":
     main()
+# foxconn- jason 2026/12/10
