@@ -33,7 +33,9 @@ jobs:
       - name: Discover modems and optionally collect or publish a log
         env:
           GH_TOKEN: ${{ secrets.CMTAS_INBOX_TOKEN }}
-          CMTAS_INBOX_REPO: ${{ vars.CMTAS_INBOX_REPO || 'jjlai63-png/cmtas-debug-inbox' }}
+          # foxconn+ jason 2026/12/10
+          CMTAS_INBOX_REPO: ${{ vars.CMTAS_INBOX_REPO }}
+          # foxconn- jason 2026/12/10
           CMTAS_DEVICE_ID: ${{ inputs.device_id }}
           CMTAS_BUILD_PAGES: ${{ vars.CMTAS_PAGES_ENABLED }}
           CMTAS_PUBLISH_DEVICE: ${{ inputs.publish_device }}

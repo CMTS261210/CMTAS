@@ -6,10 +6,10 @@ download published CM console logs without signing into GitHub.
 
 ## Set up a debug session
 
-1. Initialize a private GitHub repository named `cmtas-debug-inbox`. The
-   current inbox is `jjlai63-png/cmtas-debug-inbox`. If it changes, set the
-   `CMTAS_INBOX_REPO` Actions variable to the new owner/name.
-2. Create two short-lived fine-grained GitHub tokens restricted to that private
+1. Sign in as `CMTS261210` and create the private repository
+   `CMTS261210/cmtas-debug-inbox`. Initialize it with a README.
+2. As `CMTS261210`, create two short-lived fine-grained GitHub tokens. Select
+   `CMTS261210` as the resource owner and limit both tokens to the private
    inbox with **Contents: Read and write**. Store one as the CMTAS Actions secret
    `CMTAS_INBOX_TOKEN`. Use the other as the common registration credential
    for the modems in this debug session. Keep device credentials off the public
@@ -21,7 +21,7 @@ download published CM console logs without signing into GitHub.
 
    | File | Contents |
    |---|---|
-   | `repository` | `jjlai63-png/cmtas-debug-inbox` |
+   | `repository` | `CMTS261210/cmtas-debug-inbox` |
    | `firmware` | Firmware version to display |
    | `token` | The shared debug credential, mode 0600 |
    | `enabled` | Empty opt-in marker |

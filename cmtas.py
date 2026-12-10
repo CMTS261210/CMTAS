@@ -117,7 +117,9 @@ def request_log(repo, device):
 def main():
     from public_site import build
 
-    repo = os.environ.get("CMTAS_INBOX_REPO", "jjlai63-png/cmtas-debug-inbox")
+    # foxconn+ jason 2026/12/10
+    repo = os.environ.get("CMTAS_INBOX_REPO") or "CMTS261210/cmtas-debug-inbox"
+    # foxconn- jason 2026/12/10
     if not INBOX.fullmatch(repo):
         raise ValueError("Invalid CMTAS inbox repository")
     collect = os.environ.get("CMTAS_DEVICE_ID", "").strip()
