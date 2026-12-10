@@ -1,0 +1,33 @@
+name: CMTAS
+on:
+  workflow_dispatch:
+    inputs:
+      device_id:
+        description: "Device ID to collect. Leave blank to refresh the dashboard."
+        type: string
+        required: false
+  schedule:
+    - cron: '3,18,33,48 * * * *'
+permissions:
+  contents: write
+concurrency:
+  group: cmtas-dashboard
+jobs:
+  cmtas:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Refresh dashboard and optionally request a log
+        env:
+          GH_TOKEN: ${{ secrets.CMTAS_DEVICE_REPOS_TOKEN }}
+          CMTAS_DEVICE_ID: ${{ inputs.device_id }}
+        run: python3 cmtas.py
+      - name: Save dashboard
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add dashboard.md
+          if ! git diff --cached --quiet; then
+            git commit -m 'Update CMTAS device dashboard'
+            git push origin "HEAD:$GITHUB_REF_NAME"
+          fi
